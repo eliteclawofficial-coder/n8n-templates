@@ -1,0 +1,305 @@
+{
+  "name": "⚠️ Error Monitoring & Notifications",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "error-trigger",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract error details\nconst errorData = $input.first().json;\n\nconst workflowName = errorData.workflow?.name || 'Unknown Workflow';\nconst workflowId = errorData.workflow?.id || 'unknown';\nconst nodeName = errorData.node?.name || 'Unknown Node';\nconst nodeType = errorData.node?.type || 'unknown';\nconst errorMessage = errorData.error?.message || 'No error message';\nconst errorStack = errorData.error?.stack || 'No stack trace';\nconst timestamp = new Date().toISOString();\nconst executionId = errorData.execution?.id || 'unknown';\n\n// Severity classification\nlet severity = 'MEDIUM';\nif (errorMessage.toLowerCase().includes('critical') || \n    errorMessage.toLowerCase().includes('payment') ||\n    errorMessage.toLowerCase().includes('booking')) {\n  severity = 'HIGH';\n} else if (errorMessage.toLowerCase().includes('warning') ||\n           errorMessage.toLowerCase().includes('timeout')) {\n  severity = 'LOW';\n}\n\n// Format for notifications\nreturn {\n  workflowName,\n  workflowId,\n  nodeName,\n  nodeType,\n  errorMessage,\n  errorStack,\n  timestamp,\n  executionId,\n  severity,\n  // Formatted messages\n  shortMessage: `⚠️ ${severity}: ${workflowName} - ${nodeName}`,\n  detailedMessage: `ERROR ALERT\\n\\nWorkflow: ${workflowName}\\nNode: ${nodeName} (${nodeType})\\nSeverity: ${severity}\\nTime: ${timestamp}\\n\\nError: ${errorMessage}\\n\\nExecution ID: ${executionId}`,\n  // For email HTML\n  htmlMessage: `\n    <h2 style=\"color: #e74c3c;\">⚠️ Workflow Error Detected</h2>\n    <div style=\"background: #f8f9fa; padding: 15px; border-radius: 5px; margin: 10px 0;\">\n      <p><strong>Severity:</strong> <span style=\"color: ${severity === 'HIGH' ? '#e74c3c' : severity === 'MEDIUM' ? '#f39c12' : '#95a5a6'};\">${severity}</span></p>\n      <p><strong>Workflow:</strong> ${workflowName}</p>\n      <p><strong>Failed Node:</strong> ${nodeName} (${nodeType})</p>\n      <p><strong>Time:</strong> ${timestamp}</p>\n      <p><strong>Execution ID:</strong> ${executionId}</p>\n    </div>\n    <h3>Error Details:</h3>\n    <pre style=\"background: #2c3e50; color: #ecf0f1; padding: 15px; border-radius: 5px; overflow-x: auto;\">${errorMessage}</pre>\n    <p style=\"margin-top: 20px; color: #7f8c8d; font-size: 12px;\">Check N8N execution logs for full details: Execution ${executionId}</p>\n  `\n};\n"
+      },
+      "id": "format-error",
+      "name": "Format Error Details",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "seconds",
+              "secondsInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "rate-limit",
+      "name": "Rate Limit (30s)",
+      "type": "n8n-nodes-base.throttle",
+      "typeVersion": 1,
+      "position": [650, 300],
+      "notes": "Prevents spam if multiple errors occur rapidly"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.severity }}",
+              "rightValue": "HIGH",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        }
+      },
+      "id": "check-severity",
+      "name": "Check Severity",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "fromEmail": "notifications@elitesystems.ai",
+        "toEmail": "={{ $json.clientEmail || 'client@example.com' }}",
+        "subject": "={{ $json.shortMessage }}",
+        "emailType": "html",
+        "message": "={{ $json.htmlMessage }}"
+      },
+      "id": "notify-client-email",
+      "name": "📧 Notify Client (Email)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [1050, 200],
+      "credentials": {
+        "smtp": {
+          "id": "smtp-credentials",
+          "name": "SMTP Account"
+        }
+      },
+      "notes": "Configure SMTP credentials for client notifications"
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "twilioApi",
+        "fromPhoneNumber": "+1234567890",
+        "toPhoneNumber": "={{ $json.clientPhone || '+1234567890' }}",
+        "message": "={{ $json.detailedMessage }}"
+      },
+      "id": "notify-client-sms",
+      "name": "📱 Notify Client (SMS - HIGH only)",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [1050, 100],
+      "credentials": {
+        "twilioApi": {
+          "id": "twilio-credentials",
+          "name": "Twilio Account"
+        }
+      },
+      "notes": "Only sends SMS for HIGH severity errors"
+    },
+    {
+      "parameters": {
+        "fromEmail": "errors@elitesystems.ai",
+        "toEmail": "team@elitesystems.ai",
+        "subject": "={{ $json.shortMessage }}",
+        "emailType": "html",
+        "message": "={{ $json.htmlMessage }}\\n\\n<hr/>\\n<h4>Full Stack Trace:</h4>\\n<pre style=\\\"background: #2c3e50; color: #ecf0f1; padding: 15px; border-radius: 5px; overflow-x: auto;\\\">{{ $json.errorStack }}</pre>"
+      },
+      "id": "notify-team-email",
+      "name": "📧 Notify Team (Email)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [1050, 400],
+      "credentials": {
+        "smtp": {
+          "id": "smtp-credentials",
+          "name": "SMTP Account"
+        }
+      },
+      "notes": "Team always gets full error details including stack trace"
+    },
+    {
+      "parameters": {
+        "fromEmail": "notifications@elitesystems.ai",
+        "toEmail": "={{ $json.clientEmail || 'client@example.com' }}",
+        "subject": "={{ $json.shortMessage }}",
+        "emailType": "html",
+        "message": "={{ $json.htmlMessage }}"
+      },
+      "id": "notify-client-email-low",
+      "name": "📧 Notify Client (Email - LOW/MED)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [1050, 500],
+      "credentials": {
+        "smtp": {
+          "id": "smtp-credentials",
+          "name": "SMTP Account"
+        }
+      },
+      "notes": "Lower severity errors - email only, no SMS"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.teamSlackChannel || '#errors' }}",
+        "text": "={{ $json.detailedMessage }}",
+        "otherOptions": {}
+      },
+      "id": "notify-slack",
+      "name": "💬 Notify Slack (Optional)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1050, 600],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-credentials",
+          "name": "Slack Account"
+        }
+      },
+      "notes": "Optional: Send to team Slack channel"
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "app-base-id",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "errors",
+          "mode": "id"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{ $json.timestamp }}",
+            "Workflow": "={{ $json.workflowName }}",
+            "Node": "={{ $json.nodeName }}",
+            "Severity": "={{ $json.severity }}",
+            "Error": "={{ $json.errorMessage }}",
+            "Execution ID": "={{ $json.executionId }}"
+          }
+        }
+      },
+      "id": "log-to-airtable",
+      "name": "📊 Log to Airtable (Optional)",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [1050, 700],
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "airtable-credentials",
+          "name": "Airtable Account"
+        }
+      },
+      "notes": "Optional: Log all errors to Airtable for tracking"
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Error Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Error Details": {
+      "main": [
+        [
+          {
+            "node": "Rate Limit (30s)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate Limit (30s)": {
+      "main": [
+        [
+          {
+            "node": "Check Severity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Severity": {
+      "main": [
+        [
+          {
+            "node": "Notify Client (SMS - HIGH only)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notify Client (Email)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notify Team (Email)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notify Slack (Optional)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log to Airtable (Optional)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify Client (Email - LOW/MED)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notify Team (Email)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notify Slack (Optional)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log to Airtable (Optional)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 1,
+  "updatedAt": "2026-02-15T03:33:00.000Z",
+  "versionId": "1"
+}
